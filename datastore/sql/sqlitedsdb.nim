@@ -30,6 +30,9 @@ type
   BeginStmt* = NoParamsStmt
   EndStmt* = NoParamsStmt
   RollbackStmt* = NoParamsStmt
+  BlobGetStmt* = SQLiteStmt[(string), void]
+  BlobPutStmt* = SQLiteStmt[(string, seq[byte]), void]
+  BlobDeleteStmt* = SQLiteStmt[(string), void]
 
   SQLiteDsDb* = object
     readOnly*: bool
@@ -48,6 +51,11 @@ type
     beginStmt*: BeginStmt
     endStmt*: EndStmt
     rollbackStmt*: RollbackStmt
+    blobContainsStmt*: ContainsStmt
+    blobGetStmt*: BlobGetStmt
+    blobDataCol*: BoundDataCol
+    blobPutStmt*: BlobPutStmt
+    blobDeleteStmt*: BlobDeleteStmt
 
 const
   DbExt* = ".sqlite3"
@@ -185,6 +193,49 @@ const
 
   QueryStmtIdCol* = 0
   QueryStmtDataCol* = 1
+
+  BlobTableName* = "Blobs"
+
+  CreateBlobStmtStr* =
+    """
+    CREATE TABLE IF NOT EXISTS """ & BlobTableName & """ (
+      """ & IdColName &
+    """ """ & IdColType & """ NOT NULL PRIMARY KEY,
+      """ & DataColName & """ """ &
+    DataColType & """ NOT NULL
+    ) WITHOUT ROWID;
+  """
+
+  BlobContainsStmtStr* =
+    """
+    SELECT EXISTS(
+      SELECT 1 FROM """ & BlobTableName & """
+      WHERE """ &
+    IdColName & """ = ?
+    )
+  """
+
+  BlobGetStmtStr* =
+    """
+    SELECT """ & DataColName & """ FROM """ & BlobTableName & """
+    WHERE """ &
+    IdColName & """ = ?
+  """
+
+  BlobPutStmtStr* =
+    """
+    REPLACE INTO """ & BlobTableName & """ (
+      """ & IdColName & """,
+      """ &
+    DataColName & """
+    ) VALUES (?, ?)
+  """
+
+  BlobDeleteStmtStr* =
+    """
+    DELETE FROM """ & BlobTableName & """
+    WHERE """ & IdColName & """ = ?
+  """
 
 proc checkColMetadata(s: RawStmtPtr, i: int, expectedName: string) =
   let
@@ -324,6 +375,18 @@ proc close*(self: var SQLiteDsDb) =
   if not RawStmtPtr(self.getChangesStmt).isNil:
     self.getChangesStmt.dispose
 
+  if not RawStmtPtr(self.blobContainsStmt).isNil:
+    self.blobContainsStmt.dispose
+
+  if not RawStmtPtr(self.blobGetStmt).isNil:
+    self.blobGetStmt.dispose
+
+  if not RawStmtPtr(self.blobPutStmt).isNil:
+    self.blobPutStmt.dispose
+
+  if not RawStmtPtr(self.blobDeleteStmt).isNil:
+    self.blobDeleteStmt.dispose
+
 proc open*(
   T: type SQLiteDsDb,
   path = Memory,
@@ -394,6 +457,48 @@ proc open*(
     getChangesStmt = ? GetChangesStmt.prepare(
       env.val, GetChangesStmtStr, SQLITE_PREPARE_PERSISTENT)
 
+  var
+    blobContainsStmt: ContainsStmt
+    blobGetStmt: BlobGetStmt
+    blobDataCol: BoundDataCol
+    blobPutStmt: BlobPutStmt
+    blobDeleteStmt: BlobDeleteStmt
+
+  if not readOnly:
+    checkExec(env.val, CreateBlobStmtStr)
+
+    let blobPut =
+      BlobPutStmt.prepare(env.val, BlobPutStmtStr, SQLITE_PREPARE_PERSISTENT)
+
+    if blobPut.isErr:
+      return failure(blobPut.error)
+
+    blobPutStmt = blobPut.get()
+
+    let blobDelete =
+      BlobDeleteStmt.prepare(env.val, BlobDeleteStmtStr, SQLITE_PREPARE_PERSISTENT)
+
+    if blobDelete.isErr:
+      return failure(blobDelete.error)
+
+    blobDeleteStmt = blobDelete.get()
+
+  let blobGet = BlobGetStmt.prepare(env.val, BlobGetStmtStr, SQLITE_PREPARE_PERSISTENT)
+
+  if blobGet.isOk:
+    blobGetStmt = blobGet.get()
+    blobDataCol = dataCol(RawStmtPtr(blobGetStmt), 0)
+  elif not readOnly:
+    return failure(blobGet.error)
+
+  let blobContains =
+    ContainsStmt.prepare(env.val, BlobContainsStmtStr, SQLITE_PREPARE_PERSISTENT)
+
+  if blobContains.isOk:
+    blobContainsStmt = blobContains.get()
+  elif not readOnly:
+    return failure(blobContains.error)
+
   beginStmt = ? BeginStmt.prepare(
     env.val, BeginTransactionStr, SQLITE_PREPARE_PERSISTENT)
 
@@ -435,4 +540,9 @@ proc open*(
     getChangesStmt: getChangesStmt,
     beginStmt: beginStmt,
     endStmt: endStmt,
-    rollbackStmt: rollbackStmt)
+    rollbackStmt: rollbackStmt,
+    blobContainsStmt: blobContainsStmt,
+    blobGetStmt: blobGetStmt,
+    blobDataCol: blobDataCol,
+    blobPutStmt: blobPutStmt,
+    blobDeleteStmt: blobDeleteStmt)

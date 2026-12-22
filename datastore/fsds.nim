@@ -8,6 +8,7 @@ import std/strutils
 import pkg/chronos
 import pkg/questionable
 import pkg/questionable/results
+from pkg/stew/io2 import IoHandle, fsync, ioErrorMsg
 
 import ./defaultimpl
 import ./datastore
@@ -17,9 +18,17 @@ export datastore
 type
   FSDatastore* = ref object of Datastore
     root*: string
+    blobRoot*: string
     ignoreProtected: bool
     depth: int
     locks: TableRef[Key, AsyncLock]
+
+  FSBlobWriter = ref object of BlobWriter
+    path: string
+    file: File
+
+  FSBlobReader = ref object of BlobReader
+    file: File
 
 proc validDepth*(self: FSDatastore, key: Key): bool =
   key.len <= self.depth
@@ -64,6 +73,17 @@ proc path*(self: FSDatastore, key: Key): ?!string =
     return failure "Path is outside of `root` directory!"
 
   return success fullname
+
+proc blobPath(self: FSDatastore, key: Key): ?!string =
+  let path = self.path(key)
+
+  if path.isErr:
+    return failure(path.error)
+
+  try:
+    return success(self.blobRoot / path.get().relativePath(self.root))
+  except CatchableError as e:
+    return failure(e)
 
 method has*(self: FSDatastore, key: Key): Future[?!bool] {.async: (raises: [CancelledError]).} =
   return self.path(key).?fileExists()
@@ -152,6 +172,267 @@ method put*(
   for entry in batch:
     if err =? (await self.put(entry.key, entry.data)).errorOption:
       return failure err
+
+  return success()
+
+proc openAppend(path: string): ?!File =
+  var file: File
+
+  try:
+    createDir(parentDir(path))
+  except CatchableError as e:
+    return failure(e)
+
+  if not file.open(path, fmAppend, bufSize = 0):
+    return failure("Unable to open " & path)
+
+  return success(file)
+
+proc appendBytes(file: File, data: openArray[byte]): ?!void =
+  try:
+    if file.writeBytes(data, 0, data.len) < data.len:
+      return failure("Not every byte was written")
+  except CatchableError as e:
+    return failure(e)
+
+  return success()
+
+proc syncBlob(file: File, path: string): ?!void =
+  let handle =
+    when defined(windows):
+      IoHandle(cast[uint](file.getOsFileHandle()))
+    else:
+      IoHandle(file.getOsFileHandle())
+
+  let synced = fsync(handle)
+
+  if synced.isErr:
+    return failure("Unable to sync " & path & ": " & ioErrorMsg(synced.error))
+
+  return success()
+
+proc openRead(path: string): ?!File =
+  var file: File
+
+  if not file.open(path):
+    return failure(newException(DatastoreKeyNotFound, "Key doesn't exist"))
+
+  return success(file)
+
+proc readRange(file: File, offset, length: uint64): ?!seq[byte] =
+  try:
+    let size = file.getFileSize().uint64
+
+    if offset >= size:
+      return success(newSeq[byte]())
+
+    var
+      bytes = newSeq[byte](min(length, size - offset).int)
+      read = 0
+
+    file.setFilePos(offset.int64)
+
+    while read < bytes.len:
+      let n = file.readBytes(bytes, read, bytes.len - read)
+
+      if n == 0:
+        return
+          failure($read & " bytes were read but " & $bytes.len & " bytes were expected")
+
+      read += n
+
+    return success(bytes)
+  except CatchableError as e:
+    return failure(e)
+
+method appendBlob*(
+    self: FSDatastore, key: Key, data: seq[byte], sync = false
+): Future[?!void] {.async: (raises: [CancelledError]).} =
+  if data.len == 0:
+    return failure("Cannot append 0 bytes")
+
+  let path = self.blobPath(key)
+
+  if path.isErr:
+    return failure(path.error)
+
+  let file = openAppend(path.get())
+
+  if file.isErr:
+    return failure(file.error)
+
+  var appended = appendBytes(file.get(), data)
+
+  if sync and appended.isOk:
+    appended = syncBlob(file.get(), path.get())
+
+  file.get().close()
+  return appended
+
+method readBlob*(
+    self: FSDatastore, key: Key, offset, length: uint64
+): Future[?!seq[byte]] {.async: (raises: [CancelledError]).} =
+  let path = self.blobPath(key)
+
+  if path.isErr:
+    return failure(path.error)
+
+  let file = openRead(path.get())
+
+  if file.isErr:
+    return failure(file.error)
+
+  let bytes = readRange(file.get(), offset, length)
+  file.get().close()
+  return bytes
+
+method hasBlob*(
+    self: FSDatastore, key: Key
+): Future[?!bool] {.async: (raises: [CancelledError]).} =
+  let path = self.blobPath(key)
+
+  if path.isErr:
+    return failure(path.error)
+
+  return success(path.get().fileExists())
+
+method blobSize*(
+    self: FSDatastore, key: Key
+): Future[?!uint64] {.async: (raises: [CancelledError]).} =
+  let path = self.blobPath(key)
+
+  if path.isErr:
+    return failure(path.error)
+
+  if not path.get().fileExists():
+    return failure(newException(DatastoreKeyNotFound, "Key doesn't exist"))
+
+  try:
+    return success(getFileSize(path.get()).uint64)
+  except CatchableError as e:
+    return failure(e)
+
+method deleteBlob*(
+    self: FSDatastore, key: Key
+): Future[?!void] {.async: (raises: [CancelledError]).} =
+  let path = self.blobPath(key)
+
+  if path.isErr:
+    return failure(path.error)
+
+  if not path.get().fileExists():
+    return success()
+
+  try:
+    removeFile(path.get())
+  except OSError as e:
+    return failure(e)
+
+  return success()
+
+method openBlobWriter*(
+    self: FSDatastore, key: Key
+): Future[?!BlobWriter] {.async: (raises: [CancelledError]).} =
+  let path = self.blobPath(key)
+
+  if path.isErr:
+    return failure(path.error)
+
+  return success(BlobWriter(FSBlobWriter(path: path.get())))
+
+method openBlobReader*(
+    self: FSDatastore, key: Key, offset = 0'u64
+): Future[?!BlobReader] {.async: (raises: [CancelledError]).} =
+  let path = self.blobPath(key)
+
+  if path.isErr:
+    return failure(path.error)
+
+  let file = openRead(path.get())
+
+  if file.isErr:
+    return failure(file.error)
+
+  var size: uint64
+
+  try:
+    size = file.get().getFileSize().uint64
+  except CatchableError as e:
+    file.get().close()
+    return failure(e)
+
+  if offset > size:
+    file.get().close()
+    return failure("The offset " & $offset & " is past the end of the blob")
+
+  return success(BlobReader(FSBlobReader(file: file.get(), offset: offset)))
+
+method write*(
+    self: FSBlobWriter, data: seq[byte]
+): Future[?!void] {.async: (raises: [CancelledError]).} =
+  if self.closed:
+    return failure("The blob writer is closed")
+
+  if data.len == 0:
+    return failure("Cannot append 0 bytes")
+
+  if self.file.isNil:
+    let file = openAppend(self.path)
+
+    if file.isErr:
+      return failure(file.error)
+
+    self.file = file.get()
+
+  return appendBytes(self.file, data)
+
+method sync*(self: FSBlobWriter): Future[?!void] {.async: (raises: [CancelledError]).} =
+  if self.closed:
+    return failure("The blob writer is closed")
+
+  if self.file.isNil:
+    return success()
+
+  return syncBlob(self.file, self.path)
+
+method close*(
+    self: FSBlobWriter
+): Future[?!void] {.async: (raises: [CancelledError]).} =
+  self.closed = true
+
+  if not self.file.isNil:
+    self.file.close()
+    self.file = nil
+
+  return success()
+
+method read*(
+    self: FSBlobReader, length: uint64
+): Future[?!seq[byte]] {.async: (raises: [CancelledError]).} =
+  if self.closed:
+    return failure("The blob reader is closed")
+
+  if length == 0:
+    return failure("Cannot read 0 bytes")
+
+  let bytes = readRange(self.file, self.offset, length)
+
+  if bytes.isErr:
+    return failure(bytes.error)
+
+  let count = bytes.get().len.uint64
+  self.offset += count
+  self.atEof = count < length
+  return success(bytes.get())
+
+method close*(
+    self: FSBlobReader
+): Future[?!void] {.async: (raises: [CancelledError]).} =
+  self.closed = true
+
+  if not self.file.isNil:
+    self.file.close()
+    self.file = nil
 
   return success()
 
@@ -253,7 +534,8 @@ proc new*(
   root: string,
   depth = 2,
   caseSensitive = true,
-  ignoreProtected = false): ?!T =
+  ignoreProtected = false,
+  blobRoot = ""): ?!T =
 
   let root = ? (
     block:
@@ -263,8 +545,20 @@ proc new*(
   if not dirExists(root):
     return failure "directory does not exist: " & root
 
+  let blobs =
+    if blobRoot == "":
+      root.normalizePathEnd() & ".blobs"
+    elif blobRoot.isAbsolute:
+      blobRoot
+    else:
+      try:
+        getCurrentDir() / blobRoot
+      except OSError as e:
+        return failure(e)
+
   success T(
     root: root,
+    blobRoot: blobs,
     ignoreProtected: ignoreProtected,
     depth: depth,
     locks: newTable[Key, AsyncLock]()
