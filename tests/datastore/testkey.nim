@@ -1,9 +1,7 @@
-import std/options
 import std/sequtils
 import std/algorithm
 
 import pkg/unittest2
-import pkg/questionable
 import pkg/questionable/results
 
 import ../../datastore/key
@@ -235,12 +233,12 @@ suite "Key":
       key = Key.init("/a:b/c/d:e").tryGet()
 
     check:
-      Key.init(":b").?parent.isFailure
-      Key.init(":b").?parent.isFailure
+      Key.init(":b").tryGet().parent.isFailure
+      Key.init(":b").tryGet().parent.isFailure
 
       key.parent.tryGet() == Key.init("a:b/c").tryGet()
-      key.parent.?parent.tryGet() == Key.init("a:b").tryGet()
-      key.parent.?parent.?parent.isFailure
+      key.parent.tryGet().parent.tryGet() == Key.init("a:b").tryGet()
+      key.parent.tryGet().parent.tryGet().parent.isFailure
 
   test "key path":
     let
@@ -248,10 +246,10 @@ suite "Key":
 
     check:
       key.path.tryGet() == Key.init("/a:b/c/d").tryGet()
-      key.parent.?path.tryGet() == Key.init("a:b/c").tryGet()
+      key.parent.tryGet().path.tryGet() == Key.init("a:b/c").tryGet()
 
-      Key.init("a:b/c:d").?path.tryGet() == Key.init("a:b/c").tryGet()
-      Key.init("a:b/c/d:e").?path.tryGet() == Key.init("a:b/c/d").tryGet()
+      Key.init("a:b/c:d").tryGet().path.tryGet() == Key.init("a:b/c").tryGet()
+      Key.init("a:b/c/d:e").tryGet().path.tryGet() == Key.init("a:b/c/d").tryGet()
 
   test "key child":
     let

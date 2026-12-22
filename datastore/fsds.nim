@@ -86,7 +86,12 @@ proc blobPath(self: FSDatastore, key: Key): ?!string =
     return failure(e)
 
 method has*(self: FSDatastore, key: Key): Future[?!bool] {.async: (raises: [CancelledError]).} =
-  return self.path(key).?fileExists()
+  let path = self.path(key)
+
+  if path.isErr:
+    return failure(path.error)
+
+  return success(path.get().fileExists())
 
 method delete*(self: FSDatastore, key: Key): Future[?!void] {.async: (raises: [CancelledError]).} =
   without path =? self.path(key), error:

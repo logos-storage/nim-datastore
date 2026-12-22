@@ -1,5 +1,3 @@
-import std/options
-
 import pkg/asynctest/chronos/unittest2
 import pkg/chronos
 

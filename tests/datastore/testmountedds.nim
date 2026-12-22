@@ -1,4 +1,3 @@
-import std/options
 import std/os
 import std/tables
 
