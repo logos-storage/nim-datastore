@@ -177,12 +177,15 @@ proc blobTests*(ds: Datastore, key: Key) =
       k = (key / "offset").tryGet()
       expected = await appendPieces(k)
       reader = (await ds.openBlobReader(k, offset = 70)).tryGet()
+      atEnd = (await ds.openBlobReader(k, offset = expected.len.uint64)).tryGet()
 
     check:
       (await reader.read(100)).tryGet() == expected[70 ..< expected.len]
       reader.atEof
-      (await ds.openBlobReader(k, offset = expected.len.uint64)).isOk
       (await ds.openBlobReader(k, offset = expected.len.uint64 + 1)).isErr
+
+    (await reader.close()).tryGet()
+    (await atEnd.close()).tryGet()
 
   test "appends to a blob are synced":
     let
