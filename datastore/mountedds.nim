@@ -118,6 +118,77 @@ method put*(
 
   return success()
 
+method appendBlob*(
+    self: MountedDatastore, key: Key, data: seq[byte], sync = false
+): Future[?!void] {.async: (raises: [CancelledError]).} =
+  let mounted = self.dispatch(key)
+
+  if mounted.isErr:
+    return failure(mounted.error)
+
+  return await mounted.get().store.store.appendBlob(mounted.get().relative, data, sync)
+
+method readBlob*(
+    self: MountedDatastore, key: Key, offset, length: uint64
+): Future[?!seq[byte]] {.async: (raises: [CancelledError]).} =
+  let mounted = self.dispatch(key)
+
+  if mounted.isErr:
+    return failure(mounted.error)
+
+  return
+    await mounted.get().store.store.readBlob(mounted.get().relative, offset, length)
+
+method hasBlob*(
+    self: MountedDatastore, key: Key
+): Future[?!bool] {.async: (raises: [CancelledError]).} =
+  let mounted = self.dispatch(key)
+
+  if mounted.isErr:
+    return failure(mounted.error)
+
+  return await mounted.get().store.store.hasBlob(mounted.get().relative)
+
+method blobSize*(
+    self: MountedDatastore, key: Key
+): Future[?!uint64] {.async: (raises: [CancelledError]).} =
+  let mounted = self.dispatch(key)
+
+  if mounted.isErr:
+    return failure(mounted.error)
+
+  return await mounted.get().store.store.blobSize(mounted.get().relative)
+
+method deleteBlob*(
+    self: MountedDatastore, key: Key
+): Future[?!void] {.async: (raises: [CancelledError]).} =
+  let mounted = self.dispatch(key)
+
+  if mounted.isErr:
+    return failure(mounted.error)
+
+  return await mounted.get().store.store.deleteBlob(mounted.get().relative)
+
+method openBlobWriter*(
+    self: MountedDatastore, key: Key
+): Future[?!BlobWriter] {.async: (raises: [CancelledError]).} =
+  let mounted = self.dispatch(key)
+
+  if mounted.isErr:
+    return failure(mounted.error)
+
+  return await mounted.get().store.store.openBlobWriter(mounted.get().relative)
+
+method openBlobReader*(
+    self: MountedDatastore, key: Key, offset = 0'u64
+): Future[?!BlobReader] {.async: (raises: [CancelledError]).} =
+  let mounted = self.dispatch(key)
+
+  if mounted.isErr:
+    return failure(mounted.error)
+
+  return await mounted.get().store.store.openBlobReader(mounted.get().relative, offset)
+
 method modifyGet*(
   self: MountedDatastore,
   key: Key,

@@ -15,6 +15,38 @@ import ../dscommontests
 import ../modifycommontests
 import ../querycommontests
 import ../typeddscommontests
+import ../blobcommontests
+
+suite "Test Blob LevelDbDatastore":
+  let
+    tempDir = getTempDir() / "testleveldbdsblob"
+    ds = LevelDbDatastore.new(tempDir, chunkBytes = 16).tryGet()
+    key = Key.init("a:b/c/d:e").tryGet()
+
+  setupAll:
+    createDir(tempDir)
+
+  teardownAll:
+    (await ds.close()).tryGet()
+    removeDir(tempDir)
+
+  blobTests(ds, key)
+
+suite "Test Reopened Blob LevelDbDatastore":
+  let tempDir = getTempDir() / "testleveldbdsblobreopen"
+
+  setupAll:
+    removeDir(tempDir)
+    createDir(tempDir)
+
+  teardownAll:
+    removeDir(tempDir)
+
+  proc openStore(chunkBytes: uint64): Datastore =
+    let path = getTempDir() / "testleveldbdsblobreopen"
+    LevelDbDatastore.new(path, chunkBytes = chunkBytes).tryGet()
+
+  blobReopenTests(openStore, Key.init("/a/b").tryGet())
 
 suite "Test Basic LevelDbDatastore":
   let
