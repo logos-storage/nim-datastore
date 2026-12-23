@@ -82,10 +82,17 @@ method delete*(self: LevelDbDatastore, key: Key): Future[?!void] {.async: (raise
     return failure("LevelDbDatastore.delete exception: " & e.msg)
 
 method delete*(self: LevelDbDatastore, keys: seq[Key]): Future[?!void] {.async: (raises: [CancelledError]).} =
-  for key in keys:
-    if err =? (await self.delete(key)).errorOption:
-      return failure(err.msg)
-  return success()
+  if keys.len == 0:
+    return success()
+
+  try:
+    let b = newBatch()
+    for key in keys:
+      b.delete($key)
+    self.db.write(b)
+    return success()
+  except LevelDbException as e:
+    return failure("LevelDbDatastore.delete (batch) exception: " & e.msg)
 
 method get*(self: LevelDbDatastore, key: Key): Future[?!seq[byte]] {.async: (raises: [CancelledError]).} =
   try:
