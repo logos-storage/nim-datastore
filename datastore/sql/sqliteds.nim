@@ -9,6 +9,7 @@ import pkg/questionable/results
 import pkg/sqlite3_abi
 
 import ../datastore
+import ../chunks
 import ./sqlitedsdb
 import ./sqliteutils
 
@@ -18,6 +19,7 @@ type
   SQLiteDatastore* = ref object of Datastore
     readOnly: bool
     db: SQLiteDsDb
+    chunkBytes: uint64
 
 proc path*(self: SQLiteDatastore): string =
   self.db.dbPath
@@ -39,6 +41,68 @@ proc newRollbackError(rbErr: ref CatchableError, opErrMsg: string): ref Rollback
 
 proc newRollbackError(rbErr: ref CatchableError, opErr: ref CatchableError): ref RollbackError =
   return newRollbackError(rbErr, opErr)
+
+proc rollback(self: SQLiteDatastore, err: ref CatchableError): ref CatchableError =
+  let rolled = self.db.rollbackStmt.exec()
+
+  if rolled.isErr:
+    return newRollbackError(rolled.error, err.msg)
+
+  return err
+
+proc fetch(self: SQLiteDatastore, id: string): ?!seq[byte] =
+  var bytes: seq[byte]
+
+  if RawStmtPtr(self.db.blobGetStmt).isNil:
+    return success(bytes)
+
+  proc onData(s: RawStmtPtr) =
+    bytes = self.db.blobDataCol()
+
+  let queried = self.db.blobGetStmt.query((id), onData)
+
+  if queried.isErr:
+    return failure(queried.error)
+
+  return success(bytes)
+
+proc blob(self: SQLiteDatastore, key: Key): ?!Option[Blob] =
+  let bytes = self.fetch(sizeKey(key))
+
+  if bytes.isErr:
+    return failure(bytes.error)
+
+  if bytes.get().len == 0:
+    return success(none(Blob))
+
+  let blob = decodeBlob(bytes.get())
+
+  if blob.isErr:
+    return failure(blob.error)
+
+  return success(some(blob.get()))
+
+proc readChunks(
+    self: SQLiteDatastore, key: Key, blob: Blob, offset, length: uint64
+): ?!seq[byte] =
+  let last = rangeEnd(blob.size, offset, length)
+  var bytes: seq[byte]
+
+  if offset >= last:
+    return success(bytes)
+
+  for index in offset div blob.chunkBytes .. (last - 1) div blob.chunkBytes:
+    let chunk = self.fetch(chunkKey(key, index))
+
+    if chunk.isErr:
+      return failure(chunk.error)
+
+    if chunk.get().len == 0:
+      return failure("Chunk " & $index & " of " & $key & " is missing")
+
+    bytes.add(chunkSlice(chunk.get(), index, blob.chunkBytes, offset, last))
+
+  return success(bytes)
 
 method modifyGet*(self: SQLiteDatastore, key: Key, fn: ModifyGet): Future[?!seq[byte]] {.async: (raises: [CancelledError]).} =
   var
@@ -218,6 +282,145 @@ method put*(self: SQLiteDatastore, batch: seq[BatchEntry]): Future[?!void] {.asy
 
   return success()
 
+method appendBlob*(
+    self: SQLiteDatastore, key: Key, data: seq[byte], sync = false
+): Future[?!void] {.async: (raises: [CancelledError]).} =
+  if data.len == 0:
+    return failure("Cannot append 0 bytes")
+
+  let current = self.blob(key)
+
+  if current.isErr:
+    return failure(current.error)
+
+  if RawStmtPtr(self.db.blobPutStmt).isNil:
+    return failure("The database is read-only")
+
+  var blob = Blob(chunkBytes: self.chunkBytes)
+
+  if current.get().isSome:
+    blob = current.get().get()
+
+  var last: seq[byte]
+
+  if blob.isPartial():
+    let chunk = self.fetch(chunkKey(key, blob.lastChunk()))
+
+    if chunk.isErr:
+      return failure(chunk.error)
+
+    if chunk.get().len == 0:
+      return failure("The last chunk of " & $key & " is missing")
+
+    last = chunk.get()
+
+  let chunks = blob.fill(last, data)
+  blob.size += data.len.uint64
+
+  let begun = self.db.beginStmt.exec()
+
+  if begun.isErr:
+    return failure(begun.error)
+
+  for (index, chunk) in chunks:
+    let stored = self.db.blobPutStmt.exec((chunkKey(key, index), chunk))
+
+    if stored.isErr:
+      return failure(self.rollback(stored.error))
+
+  let sized = self.db.blobPutStmt.exec((sizeKey(key), blob.encode()))
+
+  if sized.isErr:
+    return failure(self.rollback(sized.error))
+
+  let ended = self.db.endStmt.exec()
+
+  if ended.isErr:
+    return failure(self.rollback(ended.error))
+
+  return success()
+
+method readBlob*(
+    self: SQLiteDatastore, key: Key, offset, length: uint64
+): Future[?!seq[byte]] {.async: (raises: [CancelledError]).} =
+  let current = self.blob(key)
+
+  if current.isErr:
+    return failure(current.error)
+
+  if current.get().isNone:
+    return failure(newException(DatastoreKeyNotFound, "Key doesn't exist"))
+
+  return self.readChunks(key, current.get().get(), offset, length)
+
+method hasBlob*(
+    self: SQLiteDatastore, key: Key
+): Future[?!bool] {.async: (raises: [CancelledError]).} =
+  var exists = false
+
+  if RawStmtPtr(self.db.blobContainsStmt).isNil:
+    return success(false)
+
+  proc onData(s: RawStmtPtr) =
+    exists = sqlite3_column_int64(s, ContainsStmtExistsCol.cint).bool
+
+  let queried = self.db.blobContainsStmt.query((sizeKey(key)), onData)
+
+  if queried.isErr:
+    return failure(queried.error)
+
+  return success(exists)
+
+method blobSize*(
+    self: SQLiteDatastore, key: Key
+): Future[?!uint64] {.async: (raises: [CancelledError]).} =
+  let current = self.blob(key)
+
+  if current.isErr:
+    return failure(current.error)
+
+  if current.get().isNone:
+    return failure(newException(DatastoreKeyNotFound, "Key doesn't exist"))
+
+  return success(current.get().get().size)
+
+method deleteBlob*(
+    self: SQLiteDatastore, key: Key
+): Future[?!void] {.async: (raises: [CancelledError]).} =
+  let current = self.blob(key)
+
+  if current.isErr:
+    return failure(current.error)
+
+  if current.get().isNone:
+    return success()
+
+  if RawStmtPtr(self.db.blobDeleteStmt).isNil:
+    return failure("The database is read-only")
+
+  let begun = self.db.beginStmt.exec()
+
+  if begun.isErr:
+    return failure(begun.error)
+
+  for index in 0'u64 ..< current.get().get().chunkCount():
+    let deleted = self.db.blobDeleteStmt.exec((chunkKey(key, index)))
+
+    if deleted.isErr:
+      return failure(self.rollback(deleted.error))
+
+  let unsized = self.db.blobDeleteStmt.exec((sizeKey(key)))
+
+  if unsized.isErr:
+    return failure(self.rollback(unsized.error))
+
+  let ended = self.db.endStmt.exec()
+
+  if ended.isErr:
+    return failure(self.rollback(ended.error))
+
+  return success()
+
 method close*(self: SQLiteDatastore): Future[?!void] {.async: (raises: [CancelledError]).} =
   self.db.close()
 
@@ -335,7 +538,11 @@ method query*(
 proc new*(
   T: type SQLiteDatastore,
   path: string,
-  readOnly = false): ?!T =
+  readOnly = false,
+  chunkBytes = DefaultChunkBytes): ?!T =
+
+  if chunkBytes == 0:
+    return failure("Cannot use a chunk size of 0")
 
   let
     flags =
@@ -344,12 +551,18 @@ proc new*(
 
   success T(
     db: ? SQLiteDsDb.open(path, flags),
-    readOnly: readOnly)
+    readOnly: readOnly,
+    chunkBytes: chunkBytes)
 
 proc new*(
   T: type SQLiteDatastore,
-  db: SQLiteDsDb): ?!T =
+  db: SQLiteDsDb,
+  chunkBytes = DefaultChunkBytes): ?!T =
+
+  if chunkBytes == 0:
+    return failure("Cannot use a chunk size of 0")
 
   success T(
     db: db,
-    readOnly: db.readOnly)
+    readOnly: db.readOnly,
+    chunkBytes: chunkBytes)

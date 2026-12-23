@@ -13,6 +13,7 @@ import ./dscommontests
 import ./modifycommontests
 import ./querycommontests
 import ./typeddscommontests
+import ./blobcommontests
 
 suite "Test Basic FSDatastore":
   let
@@ -40,6 +41,49 @@ suite "Test Basic FSDatastore":
   basicStoreTests(fsStore, key, bytes, otherBytes)
   modifyTests(fsStore, key)
   typedDsTests(fsStore, key)
+
+suite "Test Blob FSDatastore":
+  let
+    path = currentSourcePath()
+    basePath = "tests_data_blob"
+    basePathAbs = path.parentDir / basePath
+    key = Key.init("/a").tryGet()
+
+  var fsStore: FSDatastore
+
+  setupAll:
+    removeDir(basePathAbs)
+    require(not dirExists(basePathAbs))
+    createDir(basePathAbs)
+
+    fsStore = FSDatastore.new(root = basePathAbs, depth = 3).tryGet()
+
+  teardownAll:
+    removeDir(basePathAbs)
+    removeDir(basePathAbs & ".blobs")
+    require(not dirExists(basePathAbs))
+
+  blobTests(fsStore, key)
+
+suite "Test Reopened Blob FSDatastore":
+  let
+    path = currentSourcePath()
+    basePathAbs = path.parentDir / "tests_data_blob_reopen"
+
+  setupAll:
+    removeDir(basePathAbs)
+    removeDir(basePathAbs & ".blobs")
+    createDir(basePathAbs)
+
+  teardownAll:
+    removeDir(basePathAbs)
+    removeDir(basePathAbs & ".blobs")
+
+  proc openStore(chunkBytes: uint64): Datastore =
+    let root = currentSourcePath().parentDir / "tests_data_blob_reopen"
+    FSDatastore.new(root = root, depth = 3).tryGet()
+
+  blobReopenTests(openStore, Key.init("/a/b").tryGet())
 
 suite "Test Misc FSDatastore":
   let

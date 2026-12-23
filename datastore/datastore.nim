@@ -16,25 +16,127 @@ type
   Modify* = Function[?seq[byte], Future[?seq[byte]]]
   ModifyGet* = Function[?seq[byte], Future[(?seq[byte], seq[byte])]]
 
-method has*(self: Datastore, key: Key): Future[?!bool] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =
+  BlobWriter* = ref object of RootObj
+    store: Datastore
+    key: Key
+    closed*: bool
+
+  BlobReader* = ref object of RootObj
+    store: Datastore
+    key: Key
+    offset*: uint64
+    atEof*: bool
+    closed*: bool
+
+method has*(self: Datastore, key: Key): Future[?!bool] {.base, gcsafe, async: (raises: [CancelledError]).} =
   raiseAssert("Not implemented!")
 
-method delete*(self: Datastore, key: Key): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =
+method delete*(self: Datastore, key: Key): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
   raiseAssert("Not implemented!")
 
-method delete*(self: Datastore, keys: seq[Key]): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =
+method delete*(self: Datastore, keys: seq[Key]): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
   raiseAssert("Not implemented!")
 
-method get*(self: Datastore, key: Key): Future[?!seq[byte]] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =
+method get*(self: Datastore, key: Key): Future[?!seq[byte]] {.base, gcsafe, async: (raises: [CancelledError]).} =
   raiseAssert("Not implemented!")
 
-method put*(self: Datastore, key: Key, data: seq[byte]): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =
+method put*(self: Datastore, key: Key, data: seq[byte]): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
   raiseAssert("Not implemented!")
 
-method put*(self: Datastore, batch: seq[BatchEntry]): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =
+method put*(self: Datastore, batch: seq[BatchEntry]): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
   raiseAssert("Not implemented!")
 
-method close*(self: Datastore): Future[?!void] {.base, async: (raises: [CancelledError]), locks: "unknown".} =
+method appendBlob*(
+    self: Datastore, key: Key, data: seq[byte], sync = false
+): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  return failure("This datastore has no blobs")
+
+method hasBlob*(
+    self: Datastore, key: Key
+): Future[?!bool] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  return failure("This datastore has no blobs")
+
+method readBlob*(
+    self: Datastore, key: Key, offset, length: uint64
+): Future[?!seq[byte]] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  return failure("This datastore has no blobs")
+
+method blobSize*(
+    self: Datastore, key: Key
+): Future[?!uint64] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  return failure("This datastore has no blobs")
+
+method deleteBlob*(
+    self: Datastore, key: Key
+): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  return failure("This datastore has no blobs")
+
+method openBlobWriter*(
+    self: Datastore, key: Key
+): Future[?!BlobWriter] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  return success(BlobWriter(store: self, key: key))
+
+method openBlobReader*(
+    self: Datastore, key: Key, offset = 0'u64
+): Future[?!BlobReader] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  let size = await self.blobSize(key)
+
+  if size.isErr:
+    return failure(size.error)
+
+  if offset > size.get():
+    return failure("The offset " & $offset & " is past the end of the blob")
+
+  return success(BlobReader(store: self, key: key, offset: offset))
+
+method write*(
+    self: BlobWriter, data: seq[byte]
+): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  if self.closed:
+    return failure("The blob writer is closed")
+
+  return await self.store.appendBlob(self.key, data)
+
+method sync*(
+    self: BlobWriter
+): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  if self.closed:
+    return failure("The blob writer is closed")
+
+  return success()
+
+method close*(
+    self: BlobWriter
+): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  self.closed = true
+  return success()
+
+method read*(
+    self: BlobReader, length: uint64
+): Future[?!seq[byte]] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  if self.closed:
+    return failure("The blob reader is closed")
+
+  if length == 0:
+    return failure("Cannot read 0 bytes")
+
+  let bytes = await self.store.readBlob(self.key, self.offset, length)
+
+  if bytes.isErr:
+    return failure(bytes.error)
+
+  let count = bytes.get().len.uint64
+  self.offset += count
+  self.atEof = count < length
+  return success(bytes.get())
+
+method close*(
+    self: BlobReader
+): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  self.closed = true
+  return success()
+
+method close*(self: Datastore): Future[?!void] {.base, async: (raises: [CancelledError]).} =
   raiseAssert("Not implemented!")
 
 method query*(
@@ -46,7 +148,7 @@ method query*(
 proc contains*(self: Datastore, key: Key): Future[bool] {.async: (raises: [CancelledError]).} =
   return (await self.has(key)) |? false
 
-method modify*(self: Datastore, key: Key, fn: Modify): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =
+method modify*(self: Datastore, key: Key, fn: Modify): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
   ## Concurrently safe way of modifying the value associated with the `key`.
   ##
   ## Same as `modifyGet`, but this takes `fn` that doesn't produce any auxillary value.
@@ -54,7 +156,7 @@ method modify*(self: Datastore, key: Key, fn: Modify): Future[?!void] {.base, gc
 
   raiseAssert("Not implemented!")
 
-method modifyGet*(self: Datastore, key: Key, fn: ModifyGet): Future[?!seq[byte]] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =
+method modifyGet*(self: Datastore, key: Key, fn: ModifyGet): Future[?!seq[byte]] {.base, gcsafe, async: (raises: [CancelledError]).} =
   ## Concurrently safe way of updating value associated with the `key`. Returns auxillary value on
   ## successful update.
   ##
