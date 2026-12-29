@@ -201,6 +201,22 @@ proc blobTests*(ds: Datastore, key: Key) =
     (await ds.appendBlob(k, "cd".toBytes, sync = true)).tryGet()
     check (await ds.readBlob(k, 0, 100)).tryGet() == "abcd".toBytes
 
+  test "a writer syncs its blob when it closes":
+    let
+      k = (key / "syncedclose").tryGet()
+      writer = (await ds.openBlobWriter(k)).tryGet()
+
+    (await writer.write("ab".toBytes)).tryGet()
+    (await writer.write("cd".toBytes)).tryGet()
+    (await writer.close(sync = true)).tryGet()
+
+    check:
+      (await ds.readBlob(k, 0, 100)).tryGet() == "abcd".toBytes
+      (await writer.write("ef".toBytes)).isErr
+      (await writer.close(sync = true)).isErr
+
+    (await writer.close()).tryGet()
+
   test "a missing blob has no reader":
     let reader = await ds.openBlobReader((key / "missing").tryGet())
 

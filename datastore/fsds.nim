@@ -401,15 +401,24 @@ method sync*(self: FSBlobWriter): Future[?!void] {.async: (raises: [CancelledErr
   return syncBlob(self.file, self.path)
 
 method close*(
-    self: FSBlobWriter
+    self: FSBlobWriter, sync = false
 ): Future[?!void] {.async: (raises: [CancelledError]).} =
+  if sync and self.closed:
+    return failure("The blob writer is closed")
+
   self.closed = true
 
-  if not self.file.isNil:
-    self.file.close()
-    self.file = nil
+  if self.file.isNil:
+    return success()
 
-  return success()
+  var synced = success()
+
+  if sync:
+    synced = syncBlob(self.file, self.path)
+
+  self.file.close()
+  self.file = nil
+  return synced
 
 method read*(
     self: FSBlobReader, length: uint64

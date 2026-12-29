@@ -116,8 +116,11 @@ method sync*(
   return success()
 
 method close*(
-    self: BlobWriter
+    self: BlobWriter, sync = false
 ): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  if sync and self.closed:
+    return failure("The blob writer is closed")
+
   self.closed = true
   return success()
 
