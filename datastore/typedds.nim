@@ -77,8 +77,8 @@ proc has*(self: TypedDatastore, key: Key): Future[?!bool] {.async: (raises: [Can
 proc contains*(self: TypedDatastore, key: Key): Future[bool] {.async: (raises: [CancelledError]).} =
   return (await self.ds.has(key)) |? false
 
-proc delete*(self: TypedDatastore, key: Key): Future[?!void] {.async: (raises: [CancelledError]).} =
-  await self.ds.delete(key)
+proc delete*(self: TypedDatastore, key: Key, sync = false): Future[?!void] {.async: (raises: [CancelledError]).} =
+  await self.ds.delete(key, sync)
 
 proc delete*(self: TypedDatastore, keys: seq[Key]): Future[?!void] {.async: (raises: [CancelledError]).} =
   await self.ds.delete(keys)

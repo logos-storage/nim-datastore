@@ -41,10 +41,10 @@ method has*(
 
 method delete*(
   self: TieredDatastore,
-  key: Key): Future[?!void] {.async: (raises: [CancelledError]).} =
+  key: Key, sync = false): Future[?!void] {.async: (raises: [CancelledError]).} =
 
   let
-    pending = await allFinished(self.stores.mapIt(it.delete(key)))
+    pending = await allFinished(self.stores.mapIt(it.delete(key, sync)))
 
   for fut in pending:
     ? await fut

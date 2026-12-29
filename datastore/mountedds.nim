@@ -72,12 +72,12 @@ method has*(
 
 method delete*(
   self: MountedDatastore,
-  key: Key): Future[?!void] {.async: (raises: [CancelledError]).} =
+  key: Key, sync = false): Future[?!void] {.async: (raises: [CancelledError]).} =
 
   without mounted =? self.dispatch(key), error:
     return failure(error)
 
-  return (await mounted.store.store.delete(mounted.relative))
+  return (await mounted.store.store.delete(mounted.relative, sync))
 
 method delete*(
   self: MountedDatastore,
