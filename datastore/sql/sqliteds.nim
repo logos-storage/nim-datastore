@@ -160,7 +160,7 @@ method has*(self: SQLiteDatastore, key: Key): Future[?!bool] {.async: (raises: [
 
   return success exists
 
-method delete*(self: SQLiteDatastore, key: Key): Future[?!void] {.async: (raises: [CancelledError]).} =
+method delete*(self: SQLiteDatastore, key: Key, sync = false): Future[?!void] {.async: (raises: [CancelledError]).} =
   return self.db.deleteStmt.exec((key.id))
 
 method delete*(self: SQLiteDatastore, keys: seq[Key]): Future[?!void] {.async: (raises: [CancelledError]).} =

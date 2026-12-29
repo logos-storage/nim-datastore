@@ -19,7 +19,17 @@ type
 method has*(self: Datastore, key: Key): Future[?!bool] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =
   raiseAssert("Not implemented!")
 
-method delete*(self: Datastore, key: Key): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =
+method delete*(self: Datastore, key: Key, sync = false): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =
+  ## Deletes the value stored under the `key`.
+  ##
+  ## When `sync` is true, LevelDB waits until the delete is written to the disk.
+  ## This blocks the event loop.
+  ##
+  ## Warning: `FSDatastore` ignores `sync`, so the delete can be lost if the
+  ## machine crashes. `SQLiteDatastore` ignores it too, because SQLite already
+  ## syncs each delete by default.
+  ##
+
   raiseAssert("Not implemented!")
 
 method delete*(self: Datastore, keys: seq[Key]): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]), locks: "unknown".} =

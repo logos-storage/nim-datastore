@@ -33,9 +33,9 @@ method has*(self: LevelDbDatastore, key: Key): Future[?!bool] {.async: (raises: 
   except LevelDbException as e:
     return failure("LevelDbDatastore.has exception: " & e.msg)
 
-method delete*(self: LevelDbDatastore, key: Key): Future[?!void] {.async: (raises: [CancelledError]).} =
+method delete*(self: LevelDbDatastore, key: Key, sync = false): Future[?!void] {.async: (raises: [CancelledError]).} =
   try:
-    self.db.delete($key)
+    self.db.delete($key, sync)
     return success()
   except LevelDbException as e:
     return failure("LevelDbDatastore.delete exception: " & e.msg)
