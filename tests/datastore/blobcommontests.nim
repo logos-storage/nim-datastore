@@ -217,6 +217,32 @@ proc blobTests*(ds: Datastore, key: Key) =
 
     (await writer.close()).tryGet()
 
+  test "blobs are synced by key after their writers close":
+    let
+      keys = @["bykey1", "bykey2", "bykey3"].mapIt((key / it).tryGet())
+      missing = (key / "missing").tryGet()
+
+    for k in keys:
+      let writer = (await ds.openBlobWriter(k)).tryGet()
+      (await writer.write("ab".toBytes)).tryGet()
+      (await writer.close()).tryGet()
+
+    (await ds.syncBlob(keys[0])).tryGet()
+    (await ds.syncBlobs(keys)).tryGet()
+    (await ds.syncBlobs(@[])).tryGet()
+
+    for k in keys:
+      check (await ds.readBlob(k, 0, 100)).tryGet() == "ab".toBytes
+
+    let
+      one = await ds.syncBlob(missing)
+      many = await ds.syncBlobs(@[keys[0], missing])
+
+    check:
+      one.isErr and one.error of DatastoreKeyNotFound
+      many.isErr and many.error of DatastoreKeyNotFound
+      not (await ds.hasBlob(missing)).tryGet()
+
   test "a missing blob has no reader":
     let reader = await ds.openBlobReader((key / "missing").tryGet())
 

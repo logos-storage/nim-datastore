@@ -81,6 +81,27 @@ method deleteBlob*(
 ): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
   return failure("This datastore has no blobs")
 
+method syncBlob*(
+    self: Datastore, key: Key
+): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  let size = await self.blobSize(key)
+
+  if size.isErr:
+    return failure(size.error)
+
+  return success()
+
+method syncBlobs*(
+    self: Datastore, keys: seq[Key]
+): Future[?!void] {.base, gcsafe, async: (raises: [CancelledError]).} =
+  for key in keys:
+    let synced = await self.syncBlob(key)
+
+    if synced.isErr:
+      return failure(synced.error)
+
+  return success()
+
 method openBlobWriter*(
     self: Datastore, key: Key
 ): Future[?!BlobWriter] {.base, gcsafe, async: (raises: [CancelledError]).} =

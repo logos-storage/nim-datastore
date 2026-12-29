@@ -335,6 +335,26 @@ method deleteBlob*(
 
   return success()
 
+method syncBlob*(
+    self: FSDatastore, key: Key
+): Future[?!void] {.async: (raises: [CancelledError]).} =
+  let path = self.blobPath(key)
+
+  if path.isErr:
+    return failure(path.error)
+
+  if not path.get().fileExists():
+    return failure(newException(DatastoreKeyNotFound, "Key doesn't exist"))
+
+  let file = openAppend(path.get())
+
+  if file.isErr:
+    return failure(file.error)
+
+  let synced = syncBlob(file.get(), path.get())
+  file.get().close()
+  return synced
+
 method openBlobWriter*(
     self: FSDatastore, key: Key
 ): Future[?!BlobWriter] {.async: (raises: [CancelledError]).} =

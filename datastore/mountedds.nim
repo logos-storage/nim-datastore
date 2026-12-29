@@ -169,6 +169,16 @@ method deleteBlob*(
 
   return await mounted.get().store.store.deleteBlob(mounted.get().relative)
 
+method syncBlob*(
+    self: MountedDatastore, key: Key
+): Future[?!void] {.async: (raises: [CancelledError]).} =
+  let mounted = self.dispatch(key)
+
+  if mounted.isErr:
+    return failure(mounted.error)
+
+  return await mounted.get().store.store.syncBlob(mounted.get().relative)
+
 method openBlobWriter*(
     self: MountedDatastore, key: Key
 ): Future[?!BlobWriter] {.async: (raises: [CancelledError]).} =
