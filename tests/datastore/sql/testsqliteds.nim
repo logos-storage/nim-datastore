@@ -13,6 +13,33 @@ import ../dscommontests
 import ../modifycommontests
 import ../querycommontests
 import ../typeddscommontests
+import ../blobcommontests
+
+suite "Test Blob SQLiteDatastore":
+  let
+    ds = SQLiteDatastore.new(Memory, chunkBytes = 16).tryGet()
+    key = Key.init("a:b/c/d:e").tryGet()
+
+  teardownAll:
+    (await ds.close()).tryGet()
+
+  blobTests(ds, key)
+
+suite "Test Reopened Blob SQLiteDatastore":
+  let tempDir = getTempDir() / "testsqlitedsblobreopen"
+
+  setupAll:
+    removeDir(tempDir)
+    createDir(tempDir)
+
+  teardownAll:
+    removeDir(tempDir)
+
+  proc openStore(chunkBytes: uint64): Datastore =
+    let path = getTempDir() / "testsqlitedsblobreopen" / "blobs"
+    SQLiteDatastore.new(path, chunkBytes = chunkBytes).tryGet()
+
+  blobReopenTests(openStore, Key.init("/a/b").tryGet())
 
 suite "Test Basic SQLiteDatastore":
   let

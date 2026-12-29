@@ -1,4 +1,3 @@
-import std/options
 import std/os
 import std/tables
 
@@ -13,6 +12,7 @@ import pkg/datastore/fsds
 import ./dscommontests
 import ./modifycommontests
 import ./typeddscommontests
+import ./blobcommontests
 
 suite "Test Basic Mounted Datastore":
   let
@@ -37,7 +37,7 @@ suite "Test Basic Mounted Datastore":
     require(not dirExists(rootAbs))
     createDir(rootAbs)
 
-    sql = SQLiteDatastore.new(Memory).tryGet
+    sql = SQLiteDatastore.new(Memory, chunkBytes = 16).tryGet
     fs = FSDatastore.new(rootAbs, depth = 5).tryGet
     mountedDs = MountedDatastore.new({
       sqlKey: Datastore(sql),
@@ -46,6 +46,7 @@ suite "Test Basic Mounted Datastore":
 
   teardownAll:
     removeDir(rootAbs)
+    removeDir(rootAbs & ".blobs")
     require(not dirExists(rootAbs))
 
   suite "Mounted sql":
@@ -53,12 +54,14 @@ suite "Test Basic Mounted Datastore":
     basicStoreTests(mountedDs, namespace, bytes, otherBytes)
     modifyTests(mountedDs, namespace)
     typedDsTests(mountedDs, namespace)
+    blobTests(mountedDs, namespace)
 
   suite "Mounted fs":
     let namespace = Key.init(fsKey, key).tryGet
     basicStoreTests(mountedDs, namespace, bytes, otherBytes)
     modifyTests(mountedDs, namespace)
     typedDsTests(mountedDs, namespace)
+    blobTests(mountedDs, namespace)
 
 suite "Test Mounted Datastore":
 
